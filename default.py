@@ -4,6 +4,7 @@
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
+from sklearn.model_selection import train_test_split
 
 # ==========================================
 # CHARGER LES DONNEES 
@@ -13,6 +14,7 @@ donnee_brut = pd.read_excel(
     header=1
 )
 
+print("Aperçu des données :", donnee_brut["PAY_0"])
 print("Dimensions :", donnee_brut.shape) # Il y a 30000 clients et 25 variables (1 variable identifiant + 23 variables + 1 variable cible)
 print("\nValeurs manquantes :")
 print(donnee_brut.isna().sum()) # Il n'y a aucunes variables manquantes 
@@ -21,75 +23,64 @@ print(donnee_brut.isna().sum()) # Il n'y a aucunes variables manquantes
 # EXPLORATION DES DONNEES 
 # ==========================================
 
+# Variables financières
+variables_bill = [f"BILL_AMT{i}" for i in range(1, 7)]
+variables_paiement = [f"PAY_AMT{i}" for i in range(1, 7)]
+
+variables_financieres = (
+    ["LIMIT_BAL"] + variables_bill + variables_paiement
+)
+
+
 # ==========================================
-# 1. VALEURs NON DOCUMENTÉES
+# 1.CONTROLES DE COHERENCE
 # ==========================================
 
-for variable in ["EDUCATION", "MARRIAGE"]:
-    print("\n", variable)
-    print(donnee_brut[variable].value_counts().sort_index())
+# Identifiants dupliqués
+print("Identifiants dupliqués :")
+print(donnee_brut["ID"].duplicated().sum())
+
+# Lignes entièrement identiques
+print("\nLignes identiques :")
+print(donnee_brut.duplicated().sum())
+
+# Plafonds de crédit nuls ou négatifs
+print("\nPlafonds nuls ou négatifs :")
+print((donnee_brut["LIMIT_BAL"] <= 0).sum())
+
+# Relevés dépassant le plafond de crédit
+print("\nRelevés supérieurs au plafond :")
+
+for variable in variables_bill:
+    nombre = (
+        donnee_brut[variable] > donnee_brut["LIMIT_BAL"]
+    ).sum()
+
+    print(variable, ":", nombre)
+
+# Paiements négatifs
+print("\nPaiements négatifs :")
+
+for variable in variables_paiement:
+    nombre = (donnee_brut[variable] < 0).sum()
+    print(variable, ":", nombre)
 
 
-# EDUCATION :
-# Les codes 0, 5 et 6 sont non documentés (345 clients, soit 1,15 %).
-# Leur signification est inconnue et ils peuvent représenter
-# des situations différentes.
-# Décision : les conserver séparément pour éviter une perte
-# d'information. Une suppression reste envisageable.
-
-
-# MARRIAGE :
-# Le code 0 est non documenté (54 clients, soit 0,18 %).
-# Impossible de déterminer sa signification.
-# Décision : le conserver comme catégorie inconnue
-# pour ne pas supprimer inutilement des observations.
-
-
-mois = [
-    ("PAY_0", "PAY_AMT1", "BILL_AMT2"),
-    ("PAY_2", "PAY_AMT2", "BILL_AMT3"),
-    ("PAY_3", "PAY_AMT3", "BILL_AMT4"),
-    ("PAY_4", "PAY_AMT4", "BILL_AMT5"),
-    ("PAY_5", "PAY_AMT5", "BILL_AMT6")
-]
-
-for statut, paiement, facture in mois:
-
-    # Clients avec codes non documentés et code -1
-    clients = donnee_brut[
-        donnee_brut[statut].isin([-2, -1, 0])
-        & (donnee_brut[facture] > 0)
-    ].copy()
-
-    # Rapport paiement / relevé précédent
-    clients["ratio"] = (
-        clients[paiement] / clients[facture]
-    ) * 100
-
-    resultat = clients.groupby(statut).agg(
-        effectif=("ratio", "count"),
-        taux_median=("ratio", "median"),
-        pct_paiement_total=(
-            "ratio",
-            lambda x: (x >= 100).mean() * 100
-        )
-    )
-
-    print("\n", statut)
-    print(resultat.round(2))
-
-# PAY_x :
-# Les comportements sont similaires sur les cinq mois étudiés.
-# -2 : environ 93 à 96 % des clients analysés paient au moins
-#      l'équivalent du relevé précédent.
-#      Hypothèse : remboursement important ou intégral.
-# -1 : paiement dans les délais (documenté).
-#  0 : paiements généralement faibles par rapport au relevé.
-#      Hypothèse : crédit renouvelable avec remboursement partiel.
+# CONTROLES DE COHERENCE :
 #
-# Ces hypothèses ne sont pas des définitions confirmées.
-# Décision : conserver les codes distincts car ils semblent
-# représenter des comportements financiers différents.
+# Aucun identifiant dupliqué ni aucune ligne identique.
+# Aucun plafond nul ou négatif et aucun paiement négatif.
+#
+# Certains relevés dépassent le plafond de crédit
+# (2,66 % à 7,05 % des clients selon le mois).
+# Ces dépassements peuvent notamment être liés
+# à des frais, intérêts ou dépassements autorisés.
+#
+# DECISION :
+# Conserver toutes les observations.
+# Aucune erreur certaine n'a été identifiée.
+# Les dépassements de plafond peuvent apporter
+# une information utile pour prédire le défaut.
 
 
 # ==========================================
@@ -162,16 +153,8 @@ print(resultat_age.round(2))
 # en tenant compte des risques de discrimination.
 
 # ==========================================
-# 3. EXPLORATION DES VARIABLES FINA
+# 3. EXPLORATION DES VARIABLES FINANCIERES
 # ==========================================
-
-# Variables financières
-variables_bill = [f"BILL_AMT{i}" for i in range(1, 7)]
-variables_paiement = [f"PAY_AMT{i}" for i in range(1, 7)]
-
-variables_financieres = (
-    ["LIMIT_BAL"] + variables_bill + variables_paiement
-)
 
 # Statistiques descriptives
 print("\nSTATISTIQUES DES VARIABLES FINANCIERES")
@@ -193,28 +176,6 @@ for variable in variables_financieres:
         round((donnee_brut[variable] == 0).mean() * 100, 2),
         "%"
     )
-
-
-# Distribution du plafond de crédit
-plt.figure(figsize=(9, 4))
-sns.histplot(data=donnee_brut, x="LIMIT_BAL", bins=40)
-plt.title("Distribution des plafonds de crédit")
-plt.xlabel("Plafond de crédit (NT$)")
-plt.ylabel("Nombre de clients")
-plt.show()
-
-# Distribution des montants des relevés
-donnee_brut[variables_bill].boxplot(figsize=(11, 5))
-plt.title("Distribution des montants des relevés")
-plt.ylabel("Montant (NT$)")
-plt.show()
-
-# Distribution des montants payés
-donnee_brut[variables_paiement].boxplot(figsize=(11, 5))
-plt.title("Distribution des montants payés")
-plt.ylabel("Montant (NT$)")
-plt.show()
-
 
 # LIMIT_BAL :
 # Tous les plafonds sont strictement positifs.
@@ -238,53 +199,182 @@ plt.show()
 # Décision : ne pas appliquer de suppression automatique
 # des valeurs extrêmes.
 
+# ==========================================
+# 4. VALEURS NON DOCUMENTÉES
+# ==========================================
+
+for variable in ["EDUCATION", "MARRIAGE"]:
+    print("\n", variable)
+    print(donnee_brut[variable].value_counts().sort_index())
+
+
+# EDUCATION :
+# Les codes 0, 5 et 6 sont non documentés (345 clients, soit 1,15 %).
+# Leur signification est inconnue et ils peuvent représenter
+# des situations différentes.
+# Décision : les conserver séparément pour éviter une perte
+# d'information. Une suppression reste envisageable.
+
+
+# MARRIAGE :
+# Le code 0 est non documenté (54 clients, soit 0,18 %).
+# Impossible de déterminer sa signification.
+# Décision : le conserver comme catégorie inconnue
+# pour ne pas supprimer inutilement des observations.
+
+
+mois = [
+    ("PAY_0", "PAY_AMT1", "BILL_AMT2"),
+    ("PAY_2", "PAY_AMT2", "BILL_AMT3"),
+    ("PAY_3", "PAY_AMT3", "BILL_AMT4"),
+    ("PAY_4", "PAY_AMT4", "BILL_AMT5"),
+    ("PAY_5", "PAY_AMT5", "BILL_AMT6")
+]
+
+for statut, paiement, facture in mois:
+
+    # Clients avec codes non documentés et code -1
+    clients = donnee_brut[
+        donnee_brut[statut].isin([-2, -1, 0])
+        & (donnee_brut[facture] > 0)
+    ].copy()
+
+    # Rapport paiement / relevé précédent
+    clients["ratio"] = (
+        clients[paiement] / clients[facture]
+    ) * 100
+
+    resultat = clients.groupby(statut).agg(
+        effectif=("ratio", "count"),
+        taux_median=("ratio", "median"),
+        pct_paiement_total=(
+            "ratio",
+            lambda x: (x >= 100).mean() * 100
+        )
+    )
+
+    print("\n", statut)
+    print(resultat.round(2))
+
+# PAY_x :
+# Les comportements sont similaires sur les cinq mois étudiés.
+# -2 : environ 93 à 96 % des clients analysés paient au moins
+#      l'équivalent du relevé précédent.
+#      Hypothèse : remboursement important ou intégral.
+# -1 : paiement dans les délais (documenté).
+#  0 : paiements généralement faibles par rapport au relevé.
+#      Hypothèse : crédit renouvelable avec remboursement partiel.
+#
+# Ces hypothèses ne sont pas des définitions confirmées.
+# Décision : conserver les codes distincts car ils semblent
+# représenter des comportements financiers différents.
 
 # ==========================================
-# 4.CONTROLES DE COHERENCE
+# PREPARATION DES DONNEES POUR L'EXPLOITATION
 # ==========================================
 
-# Identifiants dupliqués
-print("Identifiants dupliqués :")
-print(donnee_brut["ID"].duplicated().sum())
+# ==========================================
+# 1. SÉPARATION DES DONNÉES 
+# ==========================================
 
-# Lignes entièrement identiques
-print("\nLignes identiques :")
-print(donnee_brut.duplicated().sum())
+# Séparation des variables explicatives et de la cible
+X = donnee_brut.drop(columns=["ID", "default payment next month"])
+y = donnee_brut["default payment next month"]
 
-# Plafonds de crédit nuls ou négatifs
-print("\nPlafonds nuls ou négatifs :")
-print((donnee_brut["LIMIT_BAL"] <= 0).sum())
+# 70 % entraînement et 30 % temporaire
+X_train, X_temp, y_train, y_temp = train_test_split(
+    X, y,
+    test_size=0.30,
+    stratify=y,
+    random_state=1
+)
 
-# Relevés dépassant le plafond de crédit
-print("\nRelevés supérieurs au plafond :")
+# 15 % validation et 15 % test
+X_val, X_test, y_val, y_test = train_test_split(
+    X_temp, y_temp,
+    test_size=0.50,
+    stratify=y_temp,
+    random_state=1
+)
 
-for variable in variables_bill:
-    nombre = (
-        donnee_brut[variable] > donnee_brut["LIMIT_BAL"]
-    ).sum()
+# Vérification des dimensions
+print("Entraînement :", X_train.shape) # (21000, 23) OK 
+print("Validation :", X_val.shape) # (4500, 23) OK
+print("Test :", X_test.shape) # (4500, 23) OK 
 
-    print(variable, ":", nombre)
+# Vérification des proportions de défaut (stratify)
+print("\nProportion de défaut (%) :")
+print("Entraînement :", round(y_train.mean() * 100, 2)) # 22.12 
+print("Validation :", round(y_val.mean() * 100, 2)) # 22.11
+print("Test :", round(y_test.mean() * 100, 2)) # 22.13 
 
-# Paiements négatifs
-print("\nPaiements négatifs :")
-
-for variable in variables_paiement:
-    nombre = (donnee_brut[variable] < 0).sum()
-    print(variable, ":", nombre)
+# ==========================================
+# 2. APPLIQUER LES DÉCISIONS DE NETTOYAGE
+# ==========================================
 
 
-# CONTROLES DE COHERENCE :
-#
-# Aucun identifiant dupliqué ni aucune ligne identique.
-# Aucun plafond nul ou négatif et aucun paiement négatif.
-#
-# Certains relevés dépassent le plafond de crédit
-# (2,66 % à 7,05 % des clients selon le mois).
-# Ces dépassements peuvent notamment être liés
-# à des frais, intérêts ou dépassements autorisés.
-#
-# DECISION :
-# Conserver toutes les observations.
-# Aucune erreur certaine n'a été identifiée.
-# Les dépassements de plafond peuvent apporter
-# une information utile pour prédire le défaut.
+# Création des nouvelles variables
+def creer_variables(df):
+
+    df = df.copy()
+
+    # Statuts du plus récent au plus ancien
+    pay = ["PAY_0", "PAY_2", "PAY_3",
+           "PAY_4", "PAY_5", "PAY_6"]
+
+    # Nombre de mois avec un retard
+    df["nb_mois_retard"] = (df[pay] > 0).sum(axis=1)
+
+    # Nombre de mois depuis le dernier retard
+    # 0 = septembre, 1 = août, ..., 5 = avril
+    # 6 = aucun retard observé
+    df["mois_depuis_retard"] = 6
+
+    for i, variable in enumerate(pay):
+        condition = (
+            (df["mois_depuis_retard"] == 6)
+            & (df[variable] > 0)
+        )
+        df.loc[condition, "mois_depuis_retard"] = i
+
+        df["nb_retards_consecutifs"] = 0
+
+        for variable in pay:
+            condition = (
+                (df["nb_retards_consecutifs"] == pay.index(variable)) & (df[variable] > 0))
+        df.loc[condition, "nb_retards_consecutifs"] += 1
+
+         # Moyenne des trois derniers mois (juillet à septembre)
+        solde_recent = df[["BILL_AMT1", "BILL_AMT2", "BILL_AMT3"]].mean(axis=1)
+
+         # Moyenne des trois premiers mois (avril à juin)
+        solde_ancien = df[["BILL_AMT4", "BILL_AMT5", "BILL_AMT6"]].mean(axis=1)
+
+        # Différence entre les deux périodes
+        df["evolution_solde_moyen"] = solde_recent - solde_ancien
+
+    return df
+
+
+# Application aux trois ensembles
+X_train = creer_variables(X_train)
+X_val = creer_variables(X_val)
+X_test = creer_variables(X_test)
+
+# Vérification
+print(X_train[
+    ["nb_mois_retard", "mois_depuis_retard", "nb_retards_consecutifs", "evolution_solde_moyen"]
+].head())
+
+# Création de trois indicateurs :
+# - nb_mois_retard : fréquence des retards sur six mois.
+# - mois_depuis_retard : récence du dernier retard.
+#   La valeur 6 signifie aucun retard observé.
+# - nb_retards_consecutifs :
+#   Nombre de mois consécutifs avec retard jusqu'en septembre.
+#   Permet de mesurer la persistance des retards récents.
+# - evolution_solde_moyen :
+#   Différence entre le solde moyen des 3 derniers mois
+#   et celui des 3 premiers mois.
+#   Permet d'identifier une augmentation ou une diminution
+#   du solde du client.
